@@ -268,13 +268,9 @@ def _rejects_response_format(exc: Exception) -> bool:
 def configured_distiller(config: Any) -> OpenAIStructuredDistiller:
     """Build a direct distiller client for `vulnclaw learn` and background work."""
 
-    from vulnclaw.config.settings import make_openai_client
-    from vulnclaw.config.token_provider import resolve_llm_token
+    from vulnclaw.config.settings import make_llm_client
 
-    client = make_openai_client(
-        api_key=resolve_llm_token(config.llm) or "placeholder",
-        base_url=config.llm.base_url,
-    )
+    client = make_llm_client(config.llm)
     return OpenAIStructuredDistiller(client, config.llm)
 
 

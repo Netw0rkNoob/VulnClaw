@@ -838,12 +838,11 @@ No findings yet.
 def _generate_attack_summary_from_session(session: SessionState) -> str:
     """Generate a readable attack-path summary using VulnClaw's configured LLM."""
     try:
-        from vulnclaw.config.settings import load_config, make_openai_client
+        from vulnclaw.config.settings import load_config, make_llm_client
         from vulnclaw.config.text_utils import strip_think_tags
         from vulnclaw.config.token_provider import (
             TokenResolutionError,
             has_llm_credentials,
-            resolve_llm_token,
         )
 
         config = load_config()
@@ -851,14 +850,9 @@ def _generate_attack_summary_from_session(session: SessionState) -> str:
             return ""
 
         try:
-            token = resolve_llm_token(config.llm)
+            client = make_llm_client(config.llm)
         except TokenResolutionError:
             return ""
-
-        client = make_openai_client(
-            api_key=token,
-            base_url=config.llm.base_url,
-        )
 
         steps = session.executed_steps[-40:] if session.executed_steps else []
         notes = session.notes[-25:] if session.notes else []

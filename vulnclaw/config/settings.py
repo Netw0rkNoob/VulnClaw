@@ -89,6 +89,35 @@ def openai_default_headers() -> dict[str, str]:
     return {"User-Agent": os.environ.get("VULNCLAW_LLM_USER_AGENT", DEFAULT_OPENAI_USER_AGENT)}
 
 
+def resolve_client_endpoint(llm: Any) -> tuple[str, str]:
+    """Return the (api_key, base_url) any OpenAI client should use for this LLM config.
+
+    When signed in with a ChatGPT subscription, every LLM call must go through the
+    in-process bridge proxy (the subscription token only works against the ChatGPT
+    backend, not api.openai.com). This mirrors ``AgentCore._get_client`` so auxiliary
+    paths (distiller, report generator, doctor probe) do not bypass the proxy and
+    hit the paid API with a token it will reject.
+    """
+    from vulnclaw.config.token_provider import load_oauth_tokens, resolve_llm_token
+
+    if (
+        getattr(llm, "chatgpt_auto_proxy", False)
+        and str(getattr(llm, "auth_mode", "") or "").lower() == "oauth"
+        and str(load_oauth_tokens().get("flow") or "") == "chatgpt"
+    ):
+        from vulnclaw.agent.chatgpt_proxy import ensure_proxy_running
+
+        return "local-proxy", ensure_proxy_running()
+
+    return (resolve_llm_token(llm) or "placeholder"), llm.base_url
+
+
+def make_llm_client(llm: Any, timeout: float | None = None):
+    """Build an OpenAI client honouring ChatGPT-subscription proxy routing."""
+    api_key, base_url = resolve_client_endpoint(llm)
+    return make_openai_client(api_key, base_url, timeout=timeout)
+
+
 def make_openai_client(api_key: str, base_url: str, timeout: float | None = None):
     from openai import OpenAI
 

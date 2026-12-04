@@ -14,8 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from vulnclaw.config.llm_utils import build_chat_completion_kwargs
-from vulnclaw.config.settings import make_openai_client
-from vulnclaw.config.token_provider import resolve_llm_token
+from vulnclaw.config.settings import make_llm_client
 
 _PING_TOOL: dict[str, Any] = {
     "type": "function",
@@ -84,14 +83,9 @@ def probe_llm_endpoint(llm_config: Any, *, timeout: float = 20.0) -> LLMProbeRes
     so callers can render it directly.
     """
     try:
-        api_key = resolve_llm_token(llm_config)
+        client = make_llm_client(llm_config, timeout=timeout)
     except Exception as exc:  # OAuth refresh failure, unknown auth mode, ...
         return LLMProbeResult(False, "auth", f"credential resolution failed: {str(exc)[:200]}")
-
-    try:
-        client = make_openai_client(api_key, llm_config.base_url, timeout=timeout)
-    except Exception as exc:
-        return LLMProbeResult(False, "unknown", f"client construction failed: {str(exc)[:200]}")
 
     kwargs = build_chat_completion_kwargs(
         llm_config,
