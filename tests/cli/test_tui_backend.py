@@ -775,6 +775,61 @@ async def test_config_models_falls_back_to_the_saved_key(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_config_models_uses_the_public_catalog_without_a_key(monkeypatch) -> None:
+    import vulnclaw.config.model_catalog as model_catalog
+    from vulnclaw.config.schema import VulnClawConfig
+
+    catalog = [
+        model_catalog.CatalogModel(
+            id="free-b",
+            name="Free B",
+            provider="opencode",
+            context_length=1000,
+            supports_tools=True,
+            is_free=True,
+        ),
+        model_catalog.CatalogModel(
+            id="free-a",
+            name="Free A",
+            provider="opencode",
+            context_length=2000,
+            supports_tools=True,
+            is_free=True,
+        ),
+    ]
+    monkeypatch.setattr(
+        model_catalog, "fetch_catalog", lambda provider, timeout=15.0: catalog
+    )
+
+    config = VulnClawConfig()
+    config.llm.provider = "opencode"
+    config.llm.api_key = ""
+    stream = io.StringIO()
+    session = _config_session(stream, config)
+    await session.handle(request("initialize", "r-init"))
+
+    await session.handle(
+        request(
+            "control",
+            "r-models",
+            payload={
+                "operation": "config.models",
+                "arguments": {
+                    "provider": "opencode",
+                    "base_url": "https://opencode.ai/inference/openai/v1",
+                    "api_key": "",
+                },
+            },
+        )
+    )
+
+    result = events(stream)[-1]
+    protocol_validator().validate(result)
+    assert result["result"]["models"] == ["free-a", "free-b"]
+    assert result["result"]["used_saved_key"] is False
+
+
+@pytest.mark.asyncio
 async def test_config_models_requires_a_base_url_and_a_key() -> None:
     stream = io.StringIO()
     session = _config_session(stream)

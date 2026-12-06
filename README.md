@@ -65,7 +65,7 @@ VulnClaw 自动执行：
 - **轻量纠偏层** — 工具调用前后记录重复调用、失败降级、耗时和新发现等信号；重复读取同一 evidence 范围会被抑制，连续证据空转会触发 stall guard，但不恢复旧阶段规划器
 - **证据级反幻觉闸门** — 声称的 flag/结论必须在真实工具输出里逐字符出现才被采信，杜绝凭空编造 flag 的假胜利
 - **自然语言驱动** — 用人话描述渗透意图，自动识别阶段和工具
-- **13 个 LLM Provider** — OpenAI / Anthropic / MiniMax / DeepSeek / 智谱 / Moonshot / 千问 / SiliconFlow / 豆包 / 阶跃星辰 / 商汤 / OpenRouter / 本地 Ollama，一键切换
+- **14 个 LLM Provider** — OpenAI / Anthropic / MiniMax / DeepSeek / 智谱 / Moonshot / 千问 / SiliconFlow / 豆包 / 阶跃星辰 / 商汤 / OpenRouter / OpenCode Zen / 本地 Ollama，一键切换
 - **MCP 工具链** — 4 个 MCP 服务：`fetch` / `memory` 本地实现开箱即用，`chrome-devtools` / `burp` 对接外部 MCP 服务实现浏览器自动化和 HTTP 抓包重放
 - **增强 fetch 请求工具** — 默认直接 GET 并返回完整响应 body，支持 HTTP/HTTPS、自定义 method/headers/params/cookies/body/data/form/json、timeout/redirect/TLS 控制；CTF/靶场 HTTPS 默认不校验证书
 - **原生流量证据存储** — 按运行内作用域过滤后以追加式 JSONL 索引 + 每请求原始报文落盘于 `evidence/traffic/`，内置 `traffic_list` / `traffic_view` / `traffic_repeat` / `traffic_sitemap` 工具直接读写
@@ -431,7 +431,7 @@ FINAL 经过证据闸门校验 → 通过才结束，否则把拒绝原因返回
 | **插件体系** | `plugins/` | 低耦合漏洞检测插件运行时 |
 | **Skill 参考索引** | `skills/loader.py` + `resolver.py` | 只解析相关参考资料，不注入强制流程 |
 | **MCP 编排** | `mcp/registry.py` + `lifecycle.py` + `router.py` | 服务注册 + 生命周期 + 工具路由 |
-| **配置管理** | `config/schema.py` + `settings.py` | Pydantic + YAML + 14 Provider 预设 |
+| **配置管理** | `config/schema.py` + `settings.py` | Pydantic + YAML + 15 Provider 预设 |
 | **漏洞审计** | `findings/verification.py` + `finding_service.py` | 任务结束与独立入口审计、保存结论、历史补审计 |
 | **报告生成** | `report_service.py` + `report/generator.py` | 编排已审计快照的导出，渲染 Markdown/HTML/PDF/SARIF |
 | **安全知识库** | `kb/store.py` + `retriever.py` + `ranking.py` | JSON 存储 + 中文感知 BM25 检索 + 可选重排序 |
@@ -590,8 +590,23 @@ vulnclaw config provider minimax   # 一键切换
 | 阶跃星辰 | `provider stepfun` | step-3.7-flash |
 | 商汤 | `provider sensetime` | SenseNova-V6.5-Pro |
 | OpenRouter | `provider openrouter` | anthropic/claude-opus-5 |
+| OpenCode Zen | `provider opencode` | deepseek-v4.1-flash-free |
 | Ollama (本地) | `provider ollama` | qwen3.5:9b |
 | 自定义 | `provider custom` | 手动填写 |
+
+#### 免费模型
+
+OpenRouter 与 OpenCode Zen 均提供公开的模型目录（含价格与工具调用能力），无需 API Key 即可浏览和切换免费模型：
+
+```bash
+vulnclaw config provider openrouter --free  # 切换 Provider 并自动选择免费模型
+vulnclaw config models --free               # 列出当前 Provider 的免费模型
+vulnclaw config model --free                # 交互式选择免费模型
+vulnclaw config model --free --next         # 轮换到下一个免费模型
+vulnclaw config model --free --json         # 机器可读输出
+```
+
+只有同时支持 tool calling 的免费模型才会被自动推荐，因为 VulnClaw 依赖工具调用执行任务。模型目录是公开的，但实际调用仍需要对应平台的 API Key；OpenCode Zen 的免费聊天模型可能要求登录 OpenCode 账户。
 
 ### 命令行配置
 

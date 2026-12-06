@@ -258,6 +258,10 @@ class ProvidersView(BaseModel):
 class ProviderModelsRequest(BaseModel):
     provider: Optional[str] = Field(default=None, min_length=1, max_length=64)
     base_url: Optional[str] = Field(default=None, max_length=512)
+    free_only: bool = Field(
+        default=False,
+        description="Only return free models (OpenRouter and OpenCode Zen catalogs).",
+    )
 
     @field_validator("base_url")
     @classmethod

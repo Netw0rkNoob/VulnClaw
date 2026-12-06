@@ -26,8 +26,26 @@ class LLMProvider(str, Enum):
     STEPFUN = "stepfun"
     SENSETIME = "sensetime"
     OPENROUTER = "openrouter"
+    OPENCODE = "opencode"
     OLLAMA = "ollama"
     CUSTOM = "custom"
+
+
+# Friendly aliases users type at the CLI.  Canonical values match LLMProvider.
+PROVIDER_ALIASES: dict[str, str] = {
+    "opencode-zen": "opencode",
+    "opencode_zen": "opencode",
+    "opencode-ai": "opencode",
+    "zen": "opencode",
+    "open-router": "openrouter",
+    "open_router": "openrouter",
+}
+
+
+def resolve_provider_name(name: str | None) -> str:
+    """Return the canonical provider name for *name* (alias-aware)."""
+    key = (name or "").strip().lower()
+    return PROVIDER_ALIASES.get(key, key)
 
 
 # Provider preset definitions: base_url + default_model + label + website_url.
@@ -118,6 +136,17 @@ PROVIDER_PRESETS: dict[LLMProvider, dict[str, str]] = {
         "label": "OpenRouter",
         "website_url": "https://openrouter.ai/",
     },
+    # OpenCode Zen is an AI gateway with an OpenAI-compatible chat endpoint and
+    # a public model catalog that exposes free/paid pricing.  Free models rotate,
+    # so the preset starts on a free tool-capable model and `vulnclaw config
+    # model --free` can switch to any other free model in the live catalog.
+    # Free-tier chat models may require an OpenCode account/API key.
+    LLMProvider.OPENCODE: {
+        "base_url": "https://opencode.ai/inference/openai/v1",
+        "default_model": "deepseek-v4.1-flash-free",
+        "label": "OpenCode Zen",
+        "website_url": "https://opencode.ai/console",
+    },
     # Local models via Ollama's OpenAI-compatible endpoint. No API key is
     # required (the client sends a placeholder). The default model must support
     # tool calling — VulnClaw drives everything through function calls — so pick
@@ -143,7 +172,7 @@ class LLMConfig(BaseModel):
 
     provider: str = Field(
         default="openai",
-        description="LLM provider name (openai/anthropic/minimax/deepseek/zhipu/moonshot/qwen/siliconflow/doubao/stepfun/sensetime/openrouter/ollama/custom)",
+        description="LLM provider name (openai/anthropic/minimax/deepseek/zhipu/moonshot/qwen/siliconflow/doubao/stepfun/sensetime/openrouter/opencode/ollama/custom)",
     )
     api_key: str = Field(default="", description="Static API key for the chosen provider (auth_mode=static)")
     api_keys: list[str] = Field(

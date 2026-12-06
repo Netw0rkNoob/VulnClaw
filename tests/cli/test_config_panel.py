@@ -407,6 +407,15 @@ def test_fetch_is_blocked_without_credentials(model):
     assert model.can_fetch() is False
 
 
+def test_fetch_is_allowed_for_a_public_catalog_without_credentials(model):
+    model.draft.llm.provider = "opencode-zen"
+    model.draft.llm.base_url = "https://opencode.ai/inference/openai/v1"
+    model.draft.llm.api_key = ""
+    model.draft.llm.api_keys = []
+
+    assert model.can_fetch() is True
+
+
 def test_fetch_is_allowed_with_a_base_url_and_any_key(model):
     model.draft.llm.base_url = "https://example.test/v1"
     model.draft.llm.api_key = ""

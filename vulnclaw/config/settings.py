@@ -20,6 +20,7 @@ from .schema import (
     MCPServersConfig,
     MCPTransportConfig,
     VulnClawConfig,
+    resolve_provider_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -490,9 +491,10 @@ def apply_provider_preset(config: VulnClawConfig, provider_name: str) -> VulnCla
     provider's defaults. This way, if the user manually set a model, we don't
     overwrite it unless the provider itself changed.
     """
-    # Resolve provider enum
+    # Resolve provider enum (accepts friendly aliases such as opencode-zen)
+    provider_name = resolve_provider_name(provider_name)
     try:
-        provider = LLMProvider(provider_name.lower())
+        provider = LLMProvider(provider_name)
     except ValueError:
         # Unknown provider — treat as custom, don't auto-fill
         config.llm.provider = provider_name
@@ -582,7 +584,7 @@ def provider_form_values(provider_name: str) -> dict[str, str]:
     everything preset-derived — that is what clears the form for hand entry.
     """
     try:
-        provider = LLMProvider(provider_name.strip().lower())
+        provider = LLMProvider(resolve_provider_name(provider_name))
     except (AttributeError, ValueError):
         raise ValueError(f"unknown provider: {provider_name}") from None
     preset = PROVIDER_PRESETS[provider]
@@ -608,7 +610,7 @@ def apply_llm_form(
     saves; ``custom`` has no preset to fall back on and must stand alone.
     """
     try:
-        resolved = LLMProvider(provider.strip().lower())
+        resolved = LLMProvider(resolve_provider_name(provider))
     except (AttributeError, ValueError):
         raise ValueError(f"unknown provider: {provider}") from None
 
@@ -628,6 +630,15 @@ def apply_llm_form(
     return config
 
 
+def set_llm_model(config: VulnClawConfig, model: str) -> VulnClawConfig:
+    """Set the active model name, rejecting blank values."""
+    model_name = (model or "").strip()
+    if not model_name:
+        raise ValueError("a model name is required")
+    config.llm.model = model_name
+    return config
+
+
 def fetch_provider_models(base_url: str, api_key: str, timeout: float = 10.0) -> list[str]:
     """Fetch available models from a provider's OpenAI-compatible API.
 
@@ -644,6 +655,41 @@ def fetch_provider_models(base_url: str, api_key: str, timeout: float = 10.0) ->
         return sorted(model_ids)
     except Exception:
         return []
+
+
+def fetch_models_for_provider(
+    provider: str,
+    base_url: str,
+    api_key: str,
+    *,
+    free_only: bool = False,
+    tools_only: bool = False,
+    timeout: float = 10.0,
+) -> list[str]:
+    """Return model IDs for a provider, preferring live public catalogs.
+
+    OpenRouter and OpenCode Zen publish pricing and capability metadata, so
+    their catalogs are queried directly and need no credential.  Other
+    providers keep using their OpenAI-compatible ``/models`` endpoint.
+    Raises ``ModelCatalogError`` when a catalog cannot be loaded or when free
+    filtering is requested for a provider without pricing metadata.
+    """
+    from . import model_catalog
+
+    canonical = model_catalog.normalize_provider_name(provider)
+    if canonical in model_catalog.CATALOG_PROVIDERS:
+        models = model_catalog.fetch_catalog(canonical, timeout=timeout)
+        selected = model_catalog.select_models(
+            models, free_only=free_only, tools_only=tools_only
+        )
+        return [model.id for model in model_catalog.rank_models(selected)]
+
+    if free_only:
+        raise model_catalog.ModelCatalogError(
+            "Free-only filtering is available for OpenRouter and OpenCode Zen only; "
+            f"{canonical} does not publish free/paid model metadata."
+        )
+    return fetch_provider_models(base_url, api_key, timeout=timeout)
 
 
 def fetch_provider_models_async(

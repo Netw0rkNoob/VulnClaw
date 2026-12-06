@@ -302,6 +302,37 @@ class TestVulnClawConfig:
         assert preset["default_model"] == "anthropic/claude-opus-5"
         assert preset["label"] == "OpenRouter"
 
+    def test_opencode_preset_is_free_and_tool_capable(self):
+        """OpenCode Zen exposes an OpenAI-compatible chat endpoint plus a public
+        catalog; the preset starts on a free, tool-capable model."""
+        from vulnclaw.config.schema import PROVIDER_PRESETS, LLMProvider
+
+        assert LLMProvider("opencode") is LLMProvider.OPENCODE
+        preset = PROVIDER_PRESETS[LLMProvider.OPENCODE]
+        assert preset["base_url"] == "https://opencode.ai/inference/openai/v1"
+        assert preset["default_model"] == "deepseek-v4.1-flash-free"
+        assert preset["label"] == "OpenCode Zen"
+
+    def test_provider_alias_resolution(self):
+        from vulnclaw.config.schema import resolve_provider_name
+
+        assert resolve_provider_name("opencode-zen") == "opencode"
+        assert resolve_provider_name("zen") == "opencode"
+        assert resolve_provider_name("open-router") == "openrouter"
+        assert resolve_provider_name("deepseek") == "deepseek"
+        assert resolve_provider_name(None) == ""
+
+    def test_apply_provider_preset_accepts_alias(self):
+        from vulnclaw.config.schema import VulnClawConfig
+        from vulnclaw.config.settings import apply_provider_preset
+
+        config = VulnClawConfig()
+        apply_provider_preset(config, "opencode-zen")
+
+        assert config.llm.provider == "opencode"
+        assert config.llm.base_url == "https://opencode.ai/inference/openai/v1"
+        assert config.llm.model == "deepseek-v4.1-flash-free"
+
     def test_ollama_preset_points_at_local_openai_endpoint(self):
         """Ollama is a first-class preset so it appears in `vulnclaw config`
         and the web UI dropdown; local models need no code path of their own

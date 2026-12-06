@@ -442,22 +442,36 @@ class BackendSession:
             return provider_form_values(str(arguments.get("provider") or "")), None
 
         if operation == "config.models":
-            from vulnclaw.config.settings import fetch_provider_models, normalize_base_url
+            from vulnclaw.config import model_catalog
+            from vulnclaw.config.settings import fetch_models_for_provider, normalize_base_url
 
             base_url = normalize_base_url(str(arguments.get("base_url") or ""))
             api_key = str(arguments.get("api_key") or "").strip()
+            config = getattr(self.runtime, "config", None)
+            llm = getattr(config, "llm", None)
+            provider = str(arguments.get("provider") or getattr(llm, "provider", "") or "")
+            canonical = model_catalog.normalize_provider_name(provider)
+            uses_catalog = canonical in model_catalog.CATALOG_PROVIDERS
             # The client never receives the stored key back, so a refresh after
             # the first save must be able to reuse it without a retype.
             used_saved_key = False
             if not api_key:
                 api_key = self._saved_api_key()
                 used_saved_key = bool(api_key)
-            if not base_url or not api_key:
+            if not uses_catalog and (not base_url or not api_key):
                 raise ValueError("config.models requires a base URL and an API key")
             # Blocking network call: ~3 attempts x 10s worst case, so it must
             # not stall the protocol loop (approvals included).
-            models = await asyncio.to_thread(fetch_provider_models, base_url, api_key)
-            return {"models": models, "used_saved_key": used_saved_key}, None
+            models = await asyncio.to_thread(
+                fetch_models_for_provider,
+                provider,
+                base_url,
+                api_key,
+            )
+            return {
+                "models": models,
+                "used_saved_key": used_saved_key and not uses_catalog,
+            }, None
 
         if operation == "config.write":
             from vulnclaw.config.settings import apply_llm_form, load_config, save_config

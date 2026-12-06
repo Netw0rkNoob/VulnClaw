@@ -41,6 +41,7 @@ from vulnclaw.cli.config_panel import (
 from vulnclaw.cli.config_panel import (
     split_csv_items as _split_csv_items,
 )
+from vulnclaw.config import model_catalog
 from vulnclaw.config.schema import (
     BUILTIN_MCP_SERVERS,
     ENGINE_CHOICES,
@@ -49,7 +50,7 @@ from vulnclaw.config.schema import (
 )
 from vulnclaw.config.settings import (
     apply_provider_preset,
-    fetch_provider_models,
+    fetch_models_for_provider,
     list_providers,
     load_config,
     save_config,
@@ -1524,15 +1525,23 @@ def _cmd_config(session: dict[str, Any], args: str) -> None:
             config.llm.api_key = value.strip()
         base_url = config.llm.base_url
         api_key = config.llm.api_key
-        # 缺少 base_url/api_key 时跳过获取，直接手动输入
-        if not base_url or not api_key:
+        provider = config.llm.provider
+        uses_catalog = (
+            model_catalog.normalize_provider_name(provider)
+            in model_catalog.CATALOG_PROVIDERS
+        )
+        # 缺少 base_url/api_key 时跳过获取，直接手动输入（公开目录除外）
+        if (not base_url or not api_key) and not uses_catalog:
             _set_prompt_input(session, _("tui.prompt_enter_model_fallback", model=config.llm.model), _on_model_input, default=config.llm.model)
             return
         # prompt_toolkit 版本：同步获取模型列表
         _set_prompt_message(session, _("tui.fetching_models"))
         # Note: 在 prompt_toolkit 同步循环中，消息不会立即渲染
         # 直接同步获取模型列表
-        models = fetch_provider_models(base_url, api_key)
+        try:
+            models = fetch_models_for_provider(provider, base_url, api_key, tools_only=True)
+        except model_catalog.ModelCatalogError:
+            models = []
         if models:
             _set_prompt_choice(session, _("tui.prompt_select_model", model=config.llm.model), models, _on_model_selected)
         else:
@@ -2190,10 +2199,18 @@ def _prompt_model_value(screen: Console, config) -> str:
     models: list[str] = []
     base_url = config.llm.base_url
     api_key = config.llm.primary_key()
+    provider = config.llm.provider
+    uses_catalog = (
+        model_catalog.normalize_provider_name(provider)
+        in model_catalog.CATALOG_PROVIDERS
+    )
 
-    if base_url and api_key:
+    if uses_catalog or (base_url and api_key):
         screen.print(f"[{C_MUTED}]{_('tui.fetching_models')}[/]")
-        models = fetch_provider_models(base_url, api_key)
+        try:
+            models = fetch_models_for_provider(provider, base_url, api_key, tools_only=True)
+        except model_catalog.ModelCatalogError:
+            models = []
 
     if models:
         _render_model_choices(screen, models, current)
@@ -2793,7 +2810,12 @@ def _run_config_panel() -> None:
 
         def _worker() -> None:
             try:
-                models = fetch_provider_models(base_url, api_key)
+                models = fetch_models_for_provider(
+                    model.draft.llm.provider,
+                    base_url,
+                    api_key,
+                    tools_only=True,
+                )
                 error = None
             except Exception as exc:  # network/provider failure
                 models, error = [], str(exc)

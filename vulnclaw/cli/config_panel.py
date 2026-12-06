@@ -841,6 +841,13 @@ class ConfigPanelModel:
         return self.draft.llm.api_key.strip()
 
     def can_fetch(self) -> bool:
+        # OpenRouter and OpenCode Zen publish public catalogs, so they can be
+        # refreshed before a key is entered.
+        from vulnclaw.config import model_catalog
+
+        provider = model_catalog.normalize_provider_name(self.draft.llm.provider)
+        if provider in model_catalog.CATALOG_PROVIDERS:
+            return True
         return bool(self.draft.llm.base_url.strip() and self._usable_key())
 
     def begin_fetch(self) -> int:
