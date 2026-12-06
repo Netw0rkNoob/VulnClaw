@@ -118,6 +118,163 @@ class TestCLI:
         # Should not crash
         assert result.exit_code == 0
 
+    def test_cli_config_models_free_json(self, runner, monkeypatch):
+        import json
+
+        import vulnclaw.config.model_catalog as model_catalog
+        from vulnclaw.cli.main import app
+
+        models = [
+            model_catalog.CatalogModel(
+                id="vendor/free",
+                name="Free",
+                provider="openrouter",
+                context_length=1000,
+                supports_tools=True,
+                is_free=True,
+            ),
+            model_catalog.CatalogModel(
+                id="vendor/paid",
+                name="Paid",
+                provider="openrouter",
+                context_length=2000,
+                supports_tools=True,
+                is_free=False,
+            ),
+        ]
+        monkeypatch.setattr(model_catalog, "fetch_catalog", lambda provider: models)
+
+        result = runner.invoke(
+            app, ["config", "models", "--provider", "openrouter", "--free", "--json"]
+        )
+
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert [item["id"] for item in payload] == ["vendor/free"]
+
+    def test_cli_config_models_free_rejects_generic_provider(self, runner, monkeypatch):
+        import vulnclaw.cli.main as cli_main
+        from vulnclaw.cli.main import app
+        from vulnclaw.config.schema import VulnClawConfig
+
+        monkeypatch.setattr(cli_main, "load_config", lambda: VulnClawConfig())
+
+        result = runner.invoke(app, ["config", "models", "--provider", "openai", "--free"])
+
+        assert result.exit_code == 1
+        assert "Free-only" in result.output
+
+    def test_cli_config_model_free_next_rotates(self, runner, monkeypatch):
+        import vulnclaw.cli.main as cli_main
+        import vulnclaw.config.model_catalog as model_catalog
+        from vulnclaw.cli.main import app
+        from vulnclaw.config.schema import VulnClawConfig
+
+        config = VulnClawConfig()
+        config.llm.provider = "openrouter"
+        config.llm.model = "vendor/free-a"
+        saved = {}
+        models = [
+            model_catalog.CatalogModel(
+                id="vendor/free-a",
+                name="Free A",
+                provider="openrouter",
+                context_length=1000,
+                supports_tools=True,
+                is_free=True,
+            ),
+            model_catalog.CatalogModel(
+                id="vendor/free-b",
+                name="Free B",
+                provider="openrouter",
+                context_length=2000,
+                supports_tools=True,
+                is_free=True,
+            ),
+        ]
+        monkeypatch.setattr(cli_main, "load_config", lambda: config)
+        monkeypatch.setattr(
+            cli_main,
+            "save_config",
+            lambda value: saved.update(model=value.llm.model),
+        )
+        monkeypatch.setattr(model_catalog, "fetch_catalog", lambda provider: models)
+
+        result = runner.invoke(app, ["config", "model", "--free", "--next"])
+
+        assert result.exit_code == 0, result.output
+        assert saved["model"] == "vendor/free-b"
+
+    def test_cli_config_provider_free_selects_catalog_model(self, runner, monkeypatch):
+        import vulnclaw.cli.main as cli_main
+        import vulnclaw.config.model_catalog as model_catalog
+        from vulnclaw.cli.main import app
+        from vulnclaw.config.schema import VulnClawConfig
+
+        config = VulnClawConfig()
+        saved = {}
+        models = [
+            model_catalog.CatalogModel(
+                id="small-free",
+                name="Small Free",
+                provider="opencode",
+                context_length=1000,
+                supports_tools=True,
+                is_free=True,
+            ),
+            model_catalog.CatalogModel(
+                id="large-free",
+                name="Large Free",
+                provider="opencode",
+                context_length=200000,
+                supports_tools=True,
+                is_free=True,
+            ),
+        ]
+        monkeypatch.setattr(cli_main, "load_config", lambda: config)
+        monkeypatch.setattr(
+            cli_main,
+            "save_config",
+            lambda value: saved.update(
+                provider=value.llm.provider,
+                model=value.llm.model,
+            ),
+        )
+        monkeypatch.setattr(model_catalog, "fetch_catalog", lambda provider: models)
+
+        result = runner.invoke(app, ["config", "provider", "opencode-zen", "--free"])
+
+        assert result.exit_code == 0, result.output
+        assert saved["provider"] == "opencode"
+        assert saved["model"] == "large-free"
+
+    def test_cli_config_provider_model_applies_explicit_model_for_generic_provider(
+        self, runner, monkeypatch
+    ):
+        import vulnclaw.cli.main as cli_main
+        from vulnclaw.cli.main import app
+        from vulnclaw.config.schema import VulnClawConfig
+
+        config = VulnClawConfig()
+        saved = {}
+        monkeypatch.setattr(cli_main, "load_config", lambda: config)
+        monkeypatch.setattr(
+            cli_main,
+            "save_config",
+            lambda value: saved.update(
+                provider=value.llm.provider,
+                model=value.llm.model,
+            ),
+        )
+
+        result = runner.invoke(
+            app, ["config", "provider", "openai", "--model", "gpt-test-model"]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert saved["provider"] == "openai"
+        assert saved["model"] == "gpt-test-model"
+
     def test_cli_kb_update(self, runner, monkeypatch, tmp_path):
         import vulnclaw.kb.store as kb_store
         from vulnclaw.cli.main import app
@@ -1450,7 +1607,11 @@ class TestCLI:
         )
 
         monkeypatch.setattr(tui_mod.Prompt, "ask", lambda *args, **kwargs: next(answers))
-        monkeypatch.setattr(tui_mod, "fetch_provider_models", lambda *a, **kw: ["deepseek-chat", "deepseek-reasoner"])
+        monkeypatch.setattr(
+            tui_mod,
+            "fetch_models_for_provider",
+            lambda *a, **kw: ["deepseek-chat", "deepseek-reasoner"],
+        )
 
         screen = tui_mod.Console(
             file=io.StringIO(),
@@ -1531,8 +1692,10 @@ class TestCLI:
         )
         monkeypatch.setattr(
             tui_mod,
-            "fetch_provider_models",
-            lambda base_url, api_key: fetched.append((base_url, api_key))
+            "fetch_models_for_provider",
+            lambda provider, base_url, api_key, **kwargs: fetched.append(
+                (base_url, api_key)
+            )
             or ["deepseek-chat", "deepseek-reasoner"],
         )
 

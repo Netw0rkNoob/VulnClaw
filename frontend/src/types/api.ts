@@ -71,6 +71,7 @@ export interface ProvidersView {
 export interface ProviderModelsRequest {
   provider?: string;
   base_url?: string;
+  free_only?: boolean;
 }
 
 export interface ProviderModelsResponse {

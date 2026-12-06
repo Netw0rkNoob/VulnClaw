@@ -205,6 +205,66 @@ class TestWebServices:
         assert resp.has_api_key is True
         assert "base url" in resp.detail.lower()
 
+    def test_web_provider_service_lists_free_catalog_models_without_key(self, monkeypatch):
+        import vulnclaw.web.services.provider_service as provider_service
+        from vulnclaw.config import model_catalog
+        from vulnclaw.config.schema import VulnClawConfig
+        from vulnclaw.web.schemas import ProviderModelsRequest
+
+        config = VulnClawConfig()
+        config.llm.api_key = ""
+        monkeypatch.setattr(provider_service, "load_config", lambda: config)
+
+        catalog = [
+            model_catalog.CatalogModel(
+                id="vendor/paid",
+                name="Paid",
+                provider="openrouter",
+                context_length=1000,
+                supports_tools=True,
+                is_free=False,
+            ),
+            model_catalog.CatalogModel(
+                id="vendor/free",
+                name="Free",
+                provider="openrouter",
+                context_length=2000,
+                supports_tools=True,
+                is_free=True,
+            ),
+        ]
+        monkeypatch.setattr(model_catalog, "fetch_catalog", lambda provider: catalog)
+
+        def must_not_call(*args, **kwargs):
+            raise AssertionError("catalog providers must not use the saved key path")
+
+        monkeypatch.setattr(provider_service, "fetch_provider_models", must_not_call)
+
+        resp = provider_service.fetch_models(
+            ProviderModelsRequest(provider="openrouter", free_only=True)
+        )
+
+        assert resp.models == ["vendor/free"]
+        assert resp.has_api_key is False
+        assert "1 free" in resp.detail
+
+    def test_web_provider_service_rejects_free_filter_for_generic_provider(self, monkeypatch):
+        import vulnclaw.web.services.provider_service as provider_service
+        from vulnclaw.config.schema import VulnClawConfig
+        from vulnclaw.web.schemas import ProviderModelsRequest
+
+        config = VulnClawConfig()
+        config.llm.provider = "openai"
+        config.llm.api_key = "sk-openai"
+        monkeypatch.setattr(provider_service, "load_config", lambda: config)
+
+        resp = provider_service.fetch_models(
+            ProviderModelsRequest(provider="openai", free_only=True)
+        )
+
+        assert resp.models == []
+        assert "Free-only" in resp.detail
+
     @pytest.mark.parametrize("saved_provider", ["custom", "openai"])
     def test_web_provider_service_fetch_models_uses_saved_key_for_matching_custom_base_url(
         self, monkeypatch, saved_provider

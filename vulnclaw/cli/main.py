@@ -67,14 +67,16 @@ from vulnclaw.cli._helpers import (
     format_llm_user_error,
 )
 from vulnclaw.cli.manual import available_topics, render_manual
-from vulnclaw.config.schema import ENGINE_CHOICES
+from vulnclaw.config.schema import ENGINE_CHOICES, resolve_provider_name
 from vulnclaw.config.settings import (
     RUNS_DIR,
     apply_provider_preset,
+    fetch_provider_models,
     list_providers,
     load_config,
     save_config,
     set_config_value,
+    set_llm_model,
 )
 from vulnclaw.config.token_provider import has_llm_credentials
 from vulnclaw.i18n import _
@@ -2569,6 +2571,17 @@ def config_provider(
         None, help="Provider name to switch to (e.g. minimax, deepseek)"
     ),
     list_all: bool = typer.Option(False, "--list", "-l", help="List all available providers"),
+    free: bool = typer.Option(
+        False,
+        "--free",
+        help="After switching, select a free tool-capable model from the live catalog",
+    ),
+    model: Optional[str] = typer.Option(
+        None,
+        "--model",
+        "-m",
+        help="After switching, select this model (validated for catalog providers)",
+    ),
 ) -> None:
     """View or switch the configured LLM provider."""
     if list_all or name is None:
@@ -2592,9 +2605,11 @@ def config_provider(
     # Switch provider
     from vulnclaw.config.schema import PROVIDER_PRESETS, LLMProvider
 
+    provider_name = resolve_provider_name(name)
+
     # Validate provider name
     try:
-        provider_enum = LLMProvider(name.lower())
+        provider_enum = LLMProvider(provider_name)
     except ValueError:
         console.print(f"[!] Unknown provider: [bold]{name}[/]")
         console.print(f"    Available: {', '.join(p.value for p in LLMProvider)}")
@@ -2602,7 +2617,42 @@ def config_provider(
         raise typer.Exit(1)
 
     config = load_config()
-    config = apply_provider_preset(config, name.lower())
+    config = apply_provider_preset(config, provider_name)
+
+    if free or model:
+        from vulnclaw.config import model_catalog
+
+        try:
+            if provider_enum.value in model_catalog.CATALOG_PROVIDERS:
+                models = _models_for_provider(
+                    provider_name, config, free_only=free, tools_only=True
+                )
+                if model:
+                    selected = _resolve_model_choice(models, model, provider_name)
+                else:
+                    selected = model_catalog.recommend_free_model(models)
+                    if selected is None:
+                        raise model_catalog.ModelCatalogError(
+                            f"{provider_name} has no free tool-capable model right now."
+                        )
+            elif free:
+                raise model_catalog.ModelCatalogError(
+                    "Free-only filtering is available for OpenRouter and OpenCode Zen only; "
+                    f"{provider_name} does not publish free/paid model metadata."
+                )
+            else:
+                # Generic providers have no public capability catalog; accept
+                # the explicit model name as-is.
+                selected = None
+                if model:
+                    config = set_llm_model(config, model)
+        except model_catalog.ModelCatalogError as exc:
+            err_console.print(f"[!] {exc}")
+            raise typer.Exit(1) from exc
+
+        if selected is not None:
+            config = set_llm_model(config, selected.id)
+
     save_config(config)
 
     preset = PROVIDER_PRESETS.get(provider_enum, {})
@@ -2617,6 +2667,260 @@ def config_provider(
             "[yellow]Set credentials first: [bold]vulnclaw config set llm.api_key <your-key>[/] "
             "or configure keyless auth (llm.auth_mode = env/file/command/wif)[/]"
         )
+
+
+@config_app.command("models")
+def config_models(
+    provider: Optional[str] = typer.Option(
+        None,
+        "--provider",
+        "-p",
+        help="Provider to inspect (defaults to the active provider)",
+    ),
+    free: bool = typer.Option(False, "--free", help="Only show free models"),
+    tools_only: bool = typer.Option(
+        False,
+        "--tools-only/--no-tools-only",
+        help="Only show tool-capable models (recommended for VulnClaw)",
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),
+) -> None:
+    """List models from the active provider or a live public catalog.
+
+    OpenRouter and OpenCode Zen publish free/paid pricing and capability
+    metadata, so ``--free`` works without an API key for those providers.
+    """
+    import json as _json
+
+    from vulnclaw.config import model_catalog
+
+    config = load_config()
+    provider_name = resolve_provider_name(provider or config.llm.provider)
+    try:
+        models = _models_for_provider(
+            provider_name, config, free_only=free, tools_only=tools_only
+        )
+    except model_catalog.ModelCatalogError as exc:
+        err_console.print(f"[!] {exc}")
+        raise typer.Exit(1) from exc
+
+    if json_output:
+        typer.echo(_json.dumps([m.to_dict() for m in models], indent=2, ensure_ascii=False))
+        return
+    if not models:
+        console.print("[dim]No models matched the filters.[/]")
+        return
+    _print_model_table(models, provider_name)
+
+
+@config_app.command("model")
+def config_model(
+    model: Optional[str] = typer.Argument(
+        None,
+        help="Model ID to switch to (omit for an interactive free-model picker)",
+    ),
+    free: bool = typer.Option(False, "--free", help="Only consider free models"),
+    tools_only: bool = typer.Option(
+        True,
+        "--tools-only/--no-tools-only",
+        help="Only consider tool-capable models",
+    ),
+    next_model: bool = typer.Option(
+        False, "--next", help="Switch to the next model in the filtered list"
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Print the filtered list as JSON"),
+) -> None:
+    """Switch the active model, optionally restricted to free tool-capable models.
+
+    Examples:
+      vulnclaw config model --free            # interactive picker
+      vulnclaw config model --free --next     # rotate to the next free model
+      vulnclaw config model openrouter/free   # explicit model
+    """
+    import json as _json
+
+    from vulnclaw.config import model_catalog
+
+    config = load_config()
+    provider_name = resolve_provider_name(config.llm.provider)
+    try:
+        models = _models_for_provider(
+            provider_name, config, free_only=free, tools_only=tools_only
+        )
+    except model_catalog.ModelCatalogError as exc:
+        err_console.print(f"[!] {exc}")
+        raise typer.Exit(1) from exc
+
+    if json_output and model is None and not next_model:
+        typer.echo(_json.dumps([m.to_dict() for m in models], indent=2, ensure_ascii=False))
+        return
+    if not models:
+        err_console.print("[!] No models matched the filters.")
+        raise typer.Exit(1)
+
+    if next_model:
+        current = config.llm.model
+        ids = [item.id for item in models]
+        index = ids.index(current) if current in ids else -1
+        selected = models[(index + 1) % len(models)]
+    elif model:
+        try:
+            selected = _resolve_model_choice(models, model, provider_name)
+        except model_catalog.ModelCatalogError as exc:
+            err_console.print(f"[!] {exc}")
+            raise typer.Exit(1) from exc
+    else:
+        if not sys.stdin.isatty():
+            _print_model_table(models, provider_name)
+            err_console.print(
+                "[!] Non-interactive session: pass a model ID or use [bold]--next[/]."
+            )
+            raise typer.Exit(1)
+        selected = _select_model_interactively(models)
+
+    config = set_llm_model(config, selected.id)
+    save_config(config)
+
+    console.print(f"[+] Model set to [bold cyan]{selected.id}[/]")
+    console.print(f"    Provider: {config.llm.provider}")
+    if selected.is_free:
+        console.print("    Price:    [green]free[/]")
+    elif selected.input_price is not None or selected.output_price is not None:
+        console.print(
+            f"    Price:    {model_catalog.format_price(selected)} per 1M tokens"
+        )
+    if selected.context_length:
+        console.print(f"    Context:  {model_catalog.format_context(selected.context_length)}")
+
+
+def _models_for_provider(
+    provider_name: str,
+    config: Any,
+    *,
+    free_only: bool,
+    tools_only: bool,
+) -> list[Any]:
+    """Load models for a provider, using live catalogs when available.
+
+    Catalog providers need no key.  Generic providers reuse the saved key only
+    when the requested provider is the active one, so switching provider cannot
+    leak the previous provider's credential to a new base URL.
+    """
+    from vulnclaw.config import model_catalog
+
+    canonical = model_catalog.normalize_provider_name(provider_name)
+    if canonical in model_catalog.CATALOG_PROVIDERS:
+        catalog = model_catalog.fetch_catalog(canonical)
+        selected = model_catalog.select_models(
+            catalog, free_only=free_only, tools_only=tools_only
+        )
+        return model_catalog.rank_models(selected)
+
+    if free_only:
+        raise model_catalog.ModelCatalogError(
+            "Free-only filtering is available for OpenRouter and OpenCode Zen only; "
+            f"{canonical} does not publish free/paid model metadata."
+        )
+
+    active = model_catalog.normalize_provider_name(config.llm.provider)
+    if canonical != active:
+        raise model_catalog.ModelCatalogError(
+            f"Switch to {canonical} first with `vulnclaw config provider {canonical}`, "
+            "or inspect OpenRouter / OpenCode Zen, which expose public catalogs."
+        )
+
+    api_key = config.llm.primary_key()
+    if not api_key:
+        raise model_catalog.ModelCatalogError(
+            f"No API key configured for {canonical}. "
+            "Set one with `vulnclaw config set llm.api_key <key>`."
+        )
+    model_ids = fetch_provider_models(config.llm.base_url, api_key)
+    if not model_ids:
+        raise model_catalog.ModelCatalogError(
+            f"{canonical} returned no models. Check the base URL and API key."
+        )
+    return [
+        model_catalog.CatalogModel(id=model_id, name=model_id, provider=canonical)
+        for model_id in model_ids
+    ]
+
+
+def _print_model_table(models: list[Any], provider_name: str) -> None:
+    """Render a model list as a compact table."""
+    from rich.table import Table
+
+    from vulnclaw.config.model_catalog import format_context, format_price
+
+    # Generic providers only expose IDs; a plain list reads better than a table
+    # with repeated name/unknown metadata columns.
+    if all(not item.context_length and item.name == item.id for item in models):
+        console.print(f"[bold]{provider_name} models[/]")
+        for item in models:
+            console.print(f"  {item.id}")
+        return
+
+    table = Table(title=f"{provider_name} models", title_justify="left")
+    table.add_column("Model", style="cyan", no_wrap=True)
+    table.add_column("Context", justify="right")
+    table.add_column("Tools", justify="center")
+    table.add_column("Price/1M", justify="right")
+    for item in models:
+        table.add_row(
+            item.id,
+            format_context(item.context_length) if item.context_length else "-",
+            "yes" if item.supports_tools else "no",
+            format_price(item),
+        )
+    console.print(table)
+
+
+def _select_model_interactively(models: list[Any]) -> Any:
+    """Prompt for a model by number or ID."""
+    from vulnclaw.config.model_catalog import (
+        format_context,
+        format_price,
+        match_models,
+    )
+
+    console.print("[bold]Select a model[/]")
+    for index, item in enumerate(models, 1):
+        details = format_price(item)
+        if item.context_length:
+            details = f"{format_context(item.context_length)} · {details}"
+        console.print(f"  [bold cyan]{index:>2}[/]. {item.id}  [dim]{details}[/]")
+
+    raw = str(typer.prompt("Model number or ID", default="1")).strip()
+    if raw.isdigit():
+        index = int(raw) - 1
+        if 0 <= index < len(models):
+            return models[index]
+    else:
+        matches = match_models(models, raw)
+        if len(matches) == 1:
+            return matches[0]
+
+    err_console.print("[!] Invalid selection.")
+    raise typer.Exit(1)
+
+
+def _resolve_model_choice(models: list[Any], query: str, provider_name: str) -> Any:
+    """Resolve an exact/unique model ID, raising a catalog error otherwise."""
+    from vulnclaw.config import model_catalog
+
+    matches = model_catalog.match_models(models, query)
+    if not matches:
+        raise model_catalog.ModelCatalogError(
+            f"No model matching {query!r} for {provider_name} with the current filters. "
+            "Run `vulnclaw config models` to list available IDs."
+        )
+    if len(matches) > 1:
+        preview = ", ".join(item.id for item in matches[:8])
+        raise model_catalog.ModelCatalogError(
+            f"{query!r} is ambiguous for {provider_name}: {preview}. "
+            "Use the full model ID."
+        )
+    return matches[0]
 
 
 # 鈹€鈹€ Init command 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€

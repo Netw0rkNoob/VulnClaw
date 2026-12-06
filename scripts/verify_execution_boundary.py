@@ -94,19 +94,19 @@ ALLOWED_SPAWN_SITES: dict[str, str] = {
         "fixed reviewed PoC verification program run as a subprocess after "
         "ExecutionGate approval; plan and scope are re-checked before the spawn"
     ),
-    "vulnclaw/cli/tui.py:500:subprocess.call": (
+    "vulnclaw/cli/tui.py:501:subprocess.call": (
         "operator control plane: native TUI binary launcher"
     ),
-    "vulnclaw/cli/tui.py:1749:subprocess.run": (
+    "vulnclaw/cli/tui.py:1758:subprocess.run": (
         "operator control plane: fixed version diagnostic"
     ),
-    "vulnclaw/cli/tui.py:2631:subprocess.run": (
+    "vulnclaw/cli/tui.py:2648:subprocess.run": (
         "operator control plane: Windows Get-Clipboard via powershell for /config paste"
     ),
-    "vulnclaw/cli/tui.py:2667:subprocess.run": (
+    "vulnclaw/cli/tui.py:2684:subprocess.run": (
         "operator control plane: Unix pbpaste/wl-paste/xclip/xsel for /config paste"
     ),
-    "vulnclaw/cli/main.py:2773:subprocess.run": (
+    "vulnclaw/cli/main.py:3077:subprocess.run": (
         "operator control plane: fixed Node.js version diagnostic"
     ),
     # First-run setup wizard (merged from dev): operator-driven fixed argv

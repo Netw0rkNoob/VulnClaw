@@ -61,6 +61,7 @@ export function SettingsPage({ initialSection = "basic", onOpenAdvanced }: Setti
   const [models, setModels] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsHint, setModelsHint] = useState<string | null>(null);
+  const [freeOnly, setFreeOnly] = useState(false);
   const [outputDir, setOutputDir] = useState("");
   const [maxRounds, setMaxRounds] = useState(15);
   const [maxContextTokens, setMaxContextTokens] = useState(128000);
@@ -148,6 +149,7 @@ export function SettingsPage({ initialSection = "basic", onOpenAdvanced }: Setti
   const presetBaseUrls = providers.filter((preset) => preset.base_url);
   const isPresetBaseUrl = presetBaseUrls.some((preset) => preset.base_url === baseUrl);
   const currentPreset = providers.find((preset) => preset.id === provider);
+  const supportsFreeFilter = provider === "openrouter" || provider === "opencode";
   const modelOptions = Array.from(
     new Set([...models, model, currentPreset?.default_model ?? ""].filter(Boolean)),
   );
@@ -162,13 +164,18 @@ export function SettingsPage({ initialSection = "basic", onOpenAdvanced }: Setti
     }
     setModels([]);
     setModelsHint(null);
+    setFreeOnly(false);
   }
 
   async function handleRefreshModels() {
     setModelsLoading(true);
     setModelsHint(null);
     try {
-      const res = await fetchProviderModels({ provider, base_url: baseUrl });
+      const res = await fetchProviderModels({
+        provider,
+        base_url: baseUrl,
+        free_only: supportsFreeFilter ? freeOnly : false,
+      });
       setModels(res.models);
       if (res.models.length && !model) {
         setModel(res.models[0]);
@@ -386,6 +393,16 @@ export function SettingsPage({ initialSection = "basic", onOpenAdvanced }: Setti
                 )}
                 <small>{modelsHint ?? t("settings.model_hint")}</small>
               </div>
+              {supportsFreeFilter && (
+                <label className="check-row field-wide">
+                  <input
+                    checked={freeOnly}
+                    onChange={(event) => setFreeOnly(event.target.checked)}
+                    type="checkbox"
+                  />
+                  <span>{t("settings.free_models_only")}</span>
+                </label>
+              )}
               <label className="field">
                 <span>{t("settings.report_language")}</span>
                 <select

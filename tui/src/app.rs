@@ -2208,6 +2208,7 @@ impl App {
             return;
         }
         let arguments = serde_json::json!({
+            "provider": settings.provider,
             "base_url": settings.base_url,
             "api_key": settings.api_key,
         });
