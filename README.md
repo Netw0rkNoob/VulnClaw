@@ -422,6 +422,7 @@ FINAL 经过证据闸门校验 → 通过才结束，否则把拒绝原因返回
 | memory | 2 | 本地 (JSON) | 上下文记忆、状态持久化 | 开箱即用 |
 | chrome-devtools | 31+ | stdio MCP | 浏览器自动化、截图、JS 执行 | 需部署 |
 | burp | 多个 | stdio MCP | HTTP 抓包、重放、漏洞扫描 | 需部署 |
+| [urlscan-web-threat-intel](https://mcpstamp.com/free-servers/urlscan-web-threat-intel-mcp/) | 4 | 远程 MCP (零密钥) | 公网 URL 扫描记录、域名指标与 Web 威胁情报检索 ([source](https://github.com/theluckystrike/urlscan-web-threat-intel-mcp)) | 开箱即用 |
 
 > 另有内置 Agent 工具（`http_probe_batch`、`python_execute`、`shell_command`、`source_extract`、`runtime_diff_probe`、`nmap_scan`、`crypto_decode`、`brute_force_login`、`load_skill_reference`、`evidence_list`、`evidence_search`、`evidence_view` 等），无需 MCP 即可调用。
 
