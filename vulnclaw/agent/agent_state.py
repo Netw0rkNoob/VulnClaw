@@ -28,7 +28,9 @@ MAX_STORED_CORRECTION_HINTS = 24
 MAX_STORED_CONTEXT_COMPACTIONS = 32
 OBSERVATION_ONLY_TOOLS = frozenset({"evidence_list", "evidence_view", "evidence_search"})
 
-_FLAG_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{1,20}\{[^{}\n]{1,200}\}")
+# Align with vulnclaw.agent.ctf_mode.detect_flag_claim prefixes so generic
+# WORD{...} tokens such as ENV{HTTP_REFERER} are not treated as captured flags.
+_FLAG_RE = re.compile(r"\b(?:NSSCTF|CTF|flag)\{[^{}\n]{1,200}\}", re.IGNORECASE)
 _STATUS_RE = re.compile(r"(?:Status|HTTP/\d(?:\.\d)?)\s*:?\s*(\d{3})", re.IGNORECASE)
 
 
