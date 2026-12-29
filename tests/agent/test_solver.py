@@ -2,8 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from vulnclaw.agent.agent_state import AgentState
 from vulnclaw.agent.context import ContextManager
-from vulnclaw.agent.solver import extract_json, solve
+from vulnclaw.agent.solver import _completion_gate, extract_json, solve
 from vulnclaw.config.domain_models import VulnerabilityFinding
 
 
@@ -462,3 +463,161 @@ async def test_solve_spin_guard_handles_empty_model_reply(monkeypatch):
     assert "(empty)" in agent.context.state.agent_state.pending_questions[0]
     ask_events = [payload for kind, payload in events if kind == "ask_user"]
     assert ask_events and ask_events[0]["last_reply"] == "(empty)"
+
+
+def test_completion_gate_infers_matched_evidence_ids_for_non_flag_final():
+    state = AgentState(origin="http://t", goal="audit web vulnerabilities")
+    state.remember_tool_result(
+        tool="fetch",
+        arguments={"url": "http://t/missing"},
+        output="Status: 404\nNot Found",
+        status=404,
+    )
+    matched = state.remember_tool_result(
+        tool="fetch",
+        arguments={"url": "http://t/admin/users"},
+        output="Status: 200\nUnauthorized admin dump from /admin/users",
+        status=200,
+    )
+
+    ok, reason, evidence_ids = _completion_gate(
+        state, "FINAL: Unauthorized admin dump confirmed at /admin/users"
+    )
+
+    assert ok is True
+    assert "/admin/users" in reason
+    assert evidence_ids == [matched.id]
+
+
+def test_completion_gate_infers_flag_evidence_ids_when_final_omits_citations():
+    state = AgentState(origin="http://t", goal="capture the admin flag")
+    state.remember_tool_result(
+        tool="fetch",
+        arguments={"url": "http://t/login"},
+        output="Status: 200\nlogin form",
+        status=200,
+    )
+    flag_record = state.remember_tool_result(
+        tool="fetch",
+        arguments={"url": "http://t/admin"},
+        output="Status: 200\nvulnclaw{local_ctf_flag_2026}",
+        status=200,
+    )
+
+    ok, reason, evidence_ids = _completion_gate(
+        state, "FINAL: Retrieved vulnclaw{local_ctf_flag_2026}"
+    )
+
+    assert ok is True
+    assert "vulnclaw{local_ctf_flag_2026}" in reason
+    assert evidence_ids == [flag_record.id]
+
+
+def test_completion_gate_still_rejects_ungrounded_non_flag_final():
+    state = AgentState(origin="http://t", goal="audit web vulnerabilities")
+    state.remember_tool_result(
+        tool="fetch",
+        arguments={"url": "http://t/"},
+        output="Status: 200\nwelcome page",
+        status=200,
+    )
+
+    ok, reason, evidence_ids = _completion_gate(state, "FINAL: remote code execution achieved")
+
+    assert ok is False
+    assert "did not cite evidence ids" in reason
+    assert evidence_ids == []
+
+
+@pytest.mark.asyncio
+async def test_solve_records_verified_claim_when_final_omits_explicit_evidence_ids(monkeypatch):
+    agent = _Agent()
+    events: list[tuple[str, dict]] = []
+
+    async def fake_call_llm_auto(agent_arg, *args, **kwargs):
+        state = agent_arg.context.state.agent_state
+        state.remember_tool_result(
+            tool="fetch",
+            arguments={"url": "http://t/health"},
+            output="Status: 200\nok",
+            status=200,
+        )
+        matched = state.remember_tool_result(
+            tool="fetch",
+            arguments={"url": "http://t/file?name=../etc/passwd"},
+            output="Status: 200\nroot:x:0:0:root:/root:/bin/bash",
+            status=200,
+        )
+        state.record_tool_call(
+            tool="fetch",
+            arguments={"url": "http://t/file?name=../etc/passwd"},
+            evidence_id=matched.id,
+            summary=matched.summary,
+        )
+        return "FINAL: Path traversal exposed root:x:0:0:root:/root:/bin/bash via /file"
+
+    monkeypatch.setattr("vulnclaw.agent.solver.call_llm_auto", fake_call_llm_auto)
+
+    result = await solve(
+        agent,
+        origin="http://t",
+        goal="identify vulnerabilities",
+        max_steps=1,
+        on_event=lambda kind, payload: events.append((kind, payload)),
+    )
+
+    state = agent.context.state.agent_state
+    assert result.completed is True
+    assert result.facts == 1
+    assert len(state.verified_claims) == 1
+    assert state.verified_claims[0].evidence_ids == ["e002"]
+    completed_events = [payload for kind, payload in events if kind == "completed"]
+    assert completed_events
+    assert completed_events[0]["evidence"] == ["e002"]
+
+
+@pytest.mark.asyncio
+async def test_solve_records_verified_claim_for_flag_final_without_citations(monkeypatch):
+    agent = _Agent()
+    events: list[tuple[str, dict]] = []
+
+    async def fake_call_llm_auto(agent_arg, *args, **kwargs):
+        state = agent_arg.context.state.agent_state
+        state.remember_tool_result(
+            tool="fetch",
+            arguments={"url": "http://t/login"},
+            output="Status: 200\nlogin form",
+            status=200,
+        )
+        flag_record = state.remember_tool_result(
+            tool="fetch",
+            arguments={"url": "http://t/admin"},
+            output="Status: 200\nvulnclaw{local_ctf_flag_2026}",
+            status=200,
+        )
+        state.record_tool_call(
+            tool="fetch",
+            arguments={"url": "http://t/admin"},
+            evidence_id=flag_record.id,
+            summary=flag_record.summary,
+        )
+        return "FINAL: Flag obtained: vulnclaw{local_ctf_flag_2026}"
+
+    monkeypatch.setattr("vulnclaw.agent.solver.call_llm_auto", fake_call_llm_auto)
+
+    result = await solve(
+        agent,
+        origin="http://t",
+        goal="capture the admin flag",
+        max_steps=1,
+        on_event=lambda kind, payload: events.append((kind, payload)),
+    )
+
+    state = agent.context.state.agent_state
+    assert result.completed is True
+    assert result.facts == 1
+    assert len(state.verified_claims) == 1
+    assert state.verified_claims[0].evidence_ids == ["e002"]
+    completed_events = [payload for kind, payload in events if kind == "completed"]
+    assert completed_events
+    assert completed_events[0]["evidence"] == ["e002"]

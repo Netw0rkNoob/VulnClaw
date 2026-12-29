@@ -502,17 +502,26 @@ def _completion_gate(state: AgentState, text: str) -> tuple[bool, str, list[str]
     # Non-flag goals may be complete without explicit citations only if there is
     # evidence and the final text quotes something present in evidence.
     if not _goal_wants_flag(state.goal):
-        lower_evidence = evidence_text.lower()
-        meaningful_terms = [
-            token
-            for token in re.findall(r"[A-Za-z0-9_./:-]{5,}", final_text)
-            if token.lower() in lower_evidence
+        tokens = list(
+            dict.fromkeys(
+                token.lower() for token in re.findall(r"[A-Za-z0-9_./:-]{5,}", final_text)
+            )
+        )
+        matched_ids = [
+            item.id
+            for item in state.evidence
+            if item.content and any(token in item.content.lower() for token in tokens)
         ]
-        if meaningful_terms:
-            return True, final_text.strip(), []
+        if matched_ids:
+            return True, final_text.strip(), matched_ids
         return False, "FINAL did not cite evidence ids or quote recorded evidence", cited
 
-    return True, final_text.strip(), cited
+    flag_evidence_ids = [
+        item.id
+        for item in state.evidence
+        if any(flag in (item.content or "") for flag in flags_in_answer)
+    ]
+    return True, final_text.strip(), flag_evidence_ids
 
 
 def _implicit_flag_completion(state: AgentState, text: str) -> tuple[bool, str, list[str]]:
